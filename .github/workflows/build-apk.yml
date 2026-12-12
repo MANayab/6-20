@@ -5,6 +5,8 @@ on:
   workflow_dispatch:
 permissions:
   contents: write
+concurrency:
+  group: build-apk
 env:
   GODOT: "4.3"
 jobs:
@@ -12,6 +14,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: main
       - name: Unpack uploaded zip (first run only)
         run: |
           if [ -f 6-20.zip ]; then
@@ -21,11 +25,10 @@ jobs:
             git config user.email github-actions@users.noreply.github.com
             git add -A
             git commit -m "Unpack game source"
-            git push
+            git pull --rebase origin main
+            git push origin HEAD:main
           fi
       - uses: actions/setup-java@v4
-        with:
-         ref: main
         with:
           distribution: temurin
           java-version: "17"
