@@ -1,5 +1,7 @@
 extends Node2D
 
+const SKINS := [["PIP", Color("22c9a8"), 0], ["BLAZE", Color("ff7a2f"), 6], ["SHADE", Color("8a6cf0"), 12]]
+static var skin := 0
 var t := 0.0
 var clock := 0.0
 var face := 1.0
@@ -53,9 +55,9 @@ func _draw() -> void:
 	_leg(-6.0, t + PI, Color("0b3d33"))
 	_leg(6.0, t, Color("12705c"))
 	var up := Vector2(0, bob)
-	_ball(up + Vector2(0, 6), 14.0, Color("19b394"))
+	_ball(up + Vector2(0, 6), 14.0, SKINS[skin][1].darkened(0.15))
 	draw_circle(up + Vector2(4, 8), 8.0, Color("c8fff0"))
-	_ball(up + Vector2(2, -13), 17.0, Color("22c9a8"))
+	_ball(up + Vector2(2, -13), 17.0, SKINS[skin][1])
 	var sway := sin(t) * 3.0 - run * 6.0
 	draw_colored_polygon(PackedVector2Array([up + Vector2(0, -30), up + Vector2(-13 + sway, -42), up + Vector2(3 + sway, -41)]), Color("9be83f"))
 	for x in [6.0, 15.0]:

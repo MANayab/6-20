@@ -16,7 +16,11 @@ const EXTRA := [
 	{"fly": [33], "hop": [], "spike": [22], "spring": [41], "check": [31], "power": [[12, "shield"]], "move": []},
 	{"fly": [33], "hop": [53], "spike": [18, 45], "spring": [59], "check": [38], "power": [[21, "jump"]], "move": [49]},
 	{"fly": [28, 67], "hop": [50, 78], "spike": [17, 56, 70], "spring": [29], "check": [45, 86], "power": [[7, "magnet"], [51, "shield"], [84, "jump"]], "move": [41, 73]},
+	{"fly": [23, 66], "hop": [34, 52], "spike": [17, 49, 76], "spring": [68], "check": [43], "power": [[10, "shield"], [55, "magnet"]], "move": [29, 64]},
+	{"fly": [25, 54, 82], "hop": [48, 77], "spike": [16, 42, 63], "spring": [29], "check": [36, 66], "power": [[18, "jump"], [61, "shield"]], "move": [24, 53, 81]},
+	{"fly": [28, 59, 92], "hop": [36, 70, 96], "spike": [17, 47, 62, 86], "spring": [31], "check": [53, 100], "power": [[8, "magnet"], [51, "jump"], [101, "shield"]], "move": [13, 43, 75]},
 ]
+const Touch := preload("res://scripts/touch.gd")
 const T := 64
 const SAVE := "user://save.cfg"
 # len: width in tiles; gaps: [x, width]; plats: [x, row, width]; foes: x
@@ -24,13 +28,18 @@ const LEVELS := [
 	{"len": 60, "gaps": [[18, 2], [36, 2]], "plats": [[10, 7, 4], [25, 7, 3], [30, 5, 3], [46, 7, 4]], "foes": [15, 28, 43, 52]},
 	{"len": 75, "gaps": [[14, 3], [30, 2], [48, 3]], "plats": [[8, 7, 3], [20, 7, 4], [26, 5, 3], [40, 7, 3], [56, 7, 3], [61, 5, 4]], "foes": [11, 23, 36, 43, 58, 66]},
 	{"len": 105, "gaps": [[12, 3], [24, 3], [40, 4], [58, 3], [72, 4]], "plats": [[18, 7, 3], [33, 7, 4], [38, 5, 2], [50, 7, 3], [54, 5, 3], [66, 7, 3], [80, 7, 3]], "foes": [9, 20, 31, 36, 47, 53, 64, 69, 82]},
+	{"len": 85, "gaps": [[13, 3], [27, 4], [45, 3], [62, 4]], "plats": [[9, 7, 3], [21, 7, 3], [35, 7, 4], [40, 5, 3], [54, 7, 3], [70, 5, 3]], "foes": [19, 38, 50, 58, 74]},
+	{"len": 95, "gaps": [[11, 3], [23, 4], [38, 3], [52, 4], [68, 3], [80, 4]], "plats": [[17, 7, 4], [31, 7, 3], [33, 5, 3], [45, 7, 4], [60, 7, 3], [64, 5, 3], [74, 7, 3]], "foes": [9, 20, 34, 43, 58, 72, 88]},
+	{"len": 120, "gaps": [[12, 4], [26, 3], [42, 4], [57, 3], [74, 4], [90, 3]], "plats": [[19, 7, 3], [34, 7, 4], [37, 5, 2], [50, 7, 3], [66, 7, 3], [69, 5, 3], [83, 7, 3]], "foes": [9, 22, 32, 48, 55, 64, 80, 88, 98]},
 ]
 
 var world: Node2D
 var au: Node
 var boss: CharacterBody2D
 var items: Array = []
-var stars := [0, 0, 0]
+var stars := [0, 0, 0, 0, 0, 0]
+var daily := false
+var daily_done := ""
 var muted := false
 var check_x := 0.0
 var total := 0
@@ -70,6 +79,11 @@ func _ready() -> void:
 		stars = cfg.get_value("game", "stars", stars)
 		muted = cfg.get_value("game", "muted", false)
 	AudioServer.set_bus_mute(0, muted)
+	while stars.size() < LEVELS.size():
+		stars.append(0)
+	daily_done = cfg.get_value("game", "daily", "")
+	Hero.skin = cfg.get_value("game", "skin", 0)
+	get_tree().quit_on_go_back = false
 	au = Audio.new()
 	add_child(au)
 	var back := CanvasLayer.new()
@@ -82,13 +96,10 @@ func _ready() -> void:
 	add_child(ui)
 	hud = _label("", 32, ui)
 	hud.position = Vector2(20, 16)
-	pads = Node2D.new()
+	pads = Touch.new()
+	pads.size_i = cfg.get_value("game", "size", 1)
+	pads.flip = cfg.get_value("game", "flip", false)
 	ui.add_child(pads)
-	_pad("left", "<", Vector2(30, 540))
-	_pad("right", ">", Vector2(210, 540))
-	_pad("jump", "JUMP", Vector2(1100, 540))
-	_pad("dash", "DASH", Vector2(920, 560))
-	_pad("pause", "II", Vector2(1120, 20))
 	_menu()
 
 func _label(text: String, size: int, parent: Node) -> Label:
@@ -106,45 +117,33 @@ func _tex(w: int, h: int, c: Color, top: Color) -> ImageTexture:
 	img.fill_rect(Rect2i(0, 0, w, 12), top)
 	return ImageTexture.create_from_image(img)
 
-func _pad(action: String, text: String, pos: Vector2) -> void:
-	var b := TouchScreenButton.new()
-	var img := Image.create(140, 140, false, Image.FORMAT_RGBA8)
-	for x in 140:
-		for y in 140:
-			var r := Vector2(x - 70, y - 70).length()
-			if r < 68.0:
-				img.set_pixel(x, y, Color(1, 1, 1, 0.8) if r > 62.0 else Color(0, 0, 0, 0.3))
-	b.texture_normal = ImageTexture.create_from_image(img)
-	b.action = action
-	b.position = pos
-	pads.add_child(b)
-	var l := _label(text, 36, b)
-	l.size = Vector2(140, 140)
-	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-
 func _screen(title: String, buttons: Array) -> void:
 	_close()
 	pads.visible = false
 	panel = ColorRect.new()
-	panel.color = Color(0.05, 0.05, 0.15, 0.45)
+	panel.color = Color(0.05, 0.05, 0.15, 0.55)
 	panel.size = Vector2(1280, 720)
 	ui.add_child(panel)
-	var mascot := Hero.new()
-	mascot.size = 4.0
-	mascot.position = Vector2(200, 420)
-	panel.add_child(mascot)
-	var box := VBoxContainer.new()
-	box.position = Vector2(390, 90)
-	box.size = Vector2(500, 400)
-	box.add_theme_constant_override("separation", 16)
+	var head := _label(title, 52, panel)
+	head.size = Vector2(1280, 160)
+	head.position.y = 30
+	head.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var box := GridContainer.new()
+	box.columns = 2 if buttons.size() > 4 else 1
+	box.position = Vector2(132 if box.columns == 2 else 390, 210)
+	box.add_theme_constant_override("h_separation", 16)
+	box.add_theme_constant_override("v_separation", 16)
 	panel.add_child(box)
-	_label(title, 56, box).horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	if box.columns == 1:
+		var mascot := Hero.new()
+		mascot.size = 4.0
+		mascot.position = Vector2(200, 440)
+		panel.add_child(mascot)
 	for pair in buttons:
 		var b := Button.new()
 		b.text = pair[0]
-		b.custom_minimum_size = Vector2(500, 80)
-		b.add_theme_font_size_override("font_size", 36)
+		b.custom_minimum_size = Vector2(500, 96)
+		b.add_theme_font_size_override("font_size", 34)
 		if pair[1] is Callable:
 			b.pressed.connect(pair[1])
 		else:
@@ -164,13 +163,42 @@ func _menu() -> void:
 		world = null
 	hud.text = ""
 	au.track(0)
-	_screen("6-20\nBest: %d" % high, [["PLAY", _select], ["SOUND: %s" % ("OFF" if muted else "ON"), _mute]])
+	var done := daily_done == Time.get_date_string_from_system()
+	_screen("6-20\nBest: %d" % high, [["PLAY", _select], ["DAILY: DONE" if done else "DAILY CHALLENGE", _daily], ["HEROES", _heroes], ["SETTINGS", _settings.bind(false)]])
 
-func _mute() -> void:
-	muted = not muted
-	AudioServer.set_bus_mute(0, muted)
+func _settings(in_game: bool) -> void:
+	_screen("SETTINGS", [["BUTTONS: " + ["SMALL", "MEDIUM", "LARGE"][pads.size_i], _option.bind("size", in_game)], ["JUMP ON " + ("LEFT" if pads.flip else "RIGHT"), _option.bind("flip", in_game)], ["SOUND: " + ("OFF" if muted else "ON"), _option.bind("sound", in_game)], ["BACK", _paused_screen if in_game else _menu]])
+
+func _option(kind: String, in_game: bool) -> void:
+	if kind == "size":
+		pads.size_i = (pads.size_i + 1) % 3
+	elif kind == "flip":
+		pads.flip = not pads.flip
+	else:
+		muted = not muted
+		AudioServer.set_bus_mute(0, muted)
+	pads.queue_redraw()
 	_save()
-	_menu()
+	_settings(in_game)
+
+func _heroes() -> void:
+	var have := 0
+	for n in stars:
+		have += n
+	var list := []
+	for i in Hero.SKINS.size():
+		var k: Array = Hero.SKINS[i]
+		var text: String = k[0] + ("  (selected)" if Hero.skin == i else "")
+		if have < k[2]:
+			text = "%s  needs %d stars" % [k[0], k[2]]
+		list.append([text, _pick_hero.bind(i) if have >= k[2] else null])
+	list.append(["BACK", _menu])
+	_screen("HEROES   Stars: %d" % have, list)
+
+func _pick_hero(i: int) -> void:
+	Hero.skin = i
+	_save()
+	_heroes()
 
 func _select() -> void:
 	var list := []
@@ -180,7 +208,14 @@ func _select() -> void:
 	list.append(["BACK", _menu])
 	_screen("SELECT LEVEL", list)
 
+func _daily() -> void:
+	_start(absi(Time.get_date_string_from_system().hash()) % LEVELS.size())
+	daily = true
+	lives = 1
+	_hud()
+
 func _start(i: int) -> void:
+	daily = false
 	level = i
 	lives = 3
 	score = 0
@@ -276,7 +311,7 @@ func _load_level() -> void:
 		e.kind = 2
 		foes.append(e)
 	boss = null
-	if level == 2:
+	if level % 3 == 2:
 		boss = Boss.new()
 		boss.home = (data.len - 8) * T
 		boss.position = Vector2(boss.home, 500)
@@ -289,7 +324,7 @@ func _load_level() -> void:
 		world.add_child(boss)
 	total = coins.size()
 	got = 0
-	au.track(level)
+	au.track(level % 3)
 	player = _body(Player, Vector2(40, 56), Hero, 2, Vector2(128, 540))
 	player.jumped.connect(au.play.bind("jump"))
 	if check_x > 0.0:
@@ -382,6 +417,10 @@ func _save() -> void:
 	cfg.set_value("game", "high", high)
 	cfg.set_value("game", "stars", stars)
 	cfg.set_value("game", "muted", muted)
+	cfg.set_value("game", "size", pads.size_i)
+	cfg.set_value("game", "flip", pads.flip)
+	cfg.set_value("game", "skin", Hero.skin)
+	cfg.set_value("game", "daily", daily_done)
 	cfg.save(SAVE)
 
 func _end(title: String, next := false) -> void:
@@ -411,6 +450,7 @@ func _die() -> void:
 	playing = false
 	died = true
 	lives -= 1
+	Input.vibrate_handheld(120)
 	shake = 16.0
 	au.play("hurt")
 	fx.burst(player.position, Color("ff5a3c"), 24, 350.0, 7.0)
@@ -433,21 +473,38 @@ func _win() -> void:
 	var rating := 1
 	if got * 10 >= total * 7:
 		rating = 3 if not died else 2
-	stars[level] = maxi(stars[level], rating)
-	score += 100
 	au.play("win")
+	score += 100
+	if daily:
+		daily_done = Time.get_date_string_from_system()
+		score += 500
+		_end("DAILY COMPLETE!")
+		return
+	stars[level] = maxi(stars[level], rating)
 	var last := level == LEVELS.size() - 1
 	_end("%s\nStars: %d / 3" % ["YOU WIN!" if last else "LEVEL CLEAR", rating], not last)
 
 func _pause() -> void:
 	if playing and not get_tree().paused:
 		get_tree().paused = true
-		_screen("PAUSED", [["RESUME", _resume], ["MENU", _menu]])
+		_paused_screen()
+
+func _paused_screen() -> void:
+	_screen("PAUSED", [["RESUME", _resume], ["SETTINGS", _settings.bind(true)], ["MENU", _menu]])
 
 func _notification(what: int) -> void:
-	if what == NOTIFICATION_APPLICATION_PAUSED and au:
+	if not au:
+		return
+	if what == NOTIFICATION_APPLICATION_PAUSED:
 		_save()
 		_pause()
+	elif what == NOTIFICATION_WM_GO_BACK_REQUEST:
+		if playing:
+			_pause()
+		elif world:
+			_menu()
+		else:
+			get_tree().quit()
 
 func _process(d: float) -> void:
 	if world and is_instance_valid(cam):
@@ -548,7 +605,7 @@ func _physics_process(d: float) -> void:
 					score += 500
 					boss.queue_free()
 					boss = null
-					au.track(level)
+					au.track(level % 3)
 				_hud()
 			else:
 				_hurt()
