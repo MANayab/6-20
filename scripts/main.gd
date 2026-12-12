@@ -12,7 +12,7 @@ const Audio := preload("res://scripts/audio.gd")
 const Boss := preload("res://scripts/boss.gd")
 const Item := preload("res://scripts/item.gd")
 const Mover := preload("res://scripts/mover.gd")
-const EXTRA := [
+var EXTRA := [
 	{"fly": [33], "hop": [], "spike": [22], "spring": [41], "check": [31], "power": [[12, "shield"]], "move": []},
 	{"fly": [33], "hop": [53], "spike": [18, 45], "spring": [59], "check": [38], "power": [[21, "jump"]], "move": [49]},
 	{"fly": [28, 67], "hop": [50, 78], "spike": [17, 56, 70], "spring": [29], "check": [45, 86], "power": [[7, "magnet"], [51, "shield"], [84, "jump"]], "move": [41, 73]},
@@ -24,7 +24,7 @@ const Touch := preload("res://scripts/touch.gd")
 const T := 64
 const SAVE := "user://save.cfg"
 # len: width in tiles; gaps: [x, width]; plats: [x, row, width]; foes: x
-const LEVELS := [
+var LEVELS := [
 	{"len": 60, "gaps": [[18, 2], [36, 2]], "plats": [[10, 7, 4], [25, 7, 3], [30, 5, 3], [46, 7, 4]], "foes": [15, 28, 43, 52]},
 	{"len": 75, "gaps": [[14, 3], [30, 2], [48, 3]], "plats": [[8, 7, 3], [20, 7, 4], [26, 5, 3], [40, 7, 3], [56, 7, 3], [61, 5, 4]], "foes": [11, 23, 36, 43, 58, 66]},
 	{"len": 105, "gaps": [[12, 3], [24, 3], [40, 4], [58, 3], [72, 4]], "plats": [[18, 7, 3], [33, 7, 4], [38, 5, 2], [50, 7, 3], [54, 5, 3], [66, 7, 3], [80, 7, 3]], "foes": [9, 20, 31, 36, 47, 53, 64, 69, 82]},
@@ -39,6 +39,12 @@ var boss: CharacterBody2D
 var items: Array = []
 var stars := [0, 0, 0, 0, 0, 0]
 var daily := false
+var mode := 1
+var theme := 0
+var combo := 0
+const MODES := ["EASY", "MEDIUM", "HARD"]
+const THEMES := ["AUTO", "DAY", "SUNSET", "NIGHT", "SNOW", "DESERT", "LAVA", "CANDY", "OCEAN"]
+const GRASS := ["3f9e45", "a8552f", "3b3f8f", "cfe6f7", "d99a3c", "7a1f16", "e86bb5", "12807a"]
 var daily_done := ""
 var muted := false
 var check_x := 0.0
@@ -79,8 +85,12 @@ func _ready() -> void:
 		stars = cfg.get_value("game", "stars", stars)
 		muted = cfg.get_value("game", "muted", false)
 	AudioServer.set_bus_mute(0, muted)
+	for i in 6:
+		_make(i)
 	while stars.size() < LEVELS.size():
 		stars.append(0)
+	mode = cfg.get_value("game", "mode", 1)
+	theme = cfg.get_value("game", "theme", 0)
 	daily_done = cfg.get_value("game", "daily", "")
 	Hero.skin = cfg.get_value("game", "skin", 0)
 	get_tree().quit_on_go_back = false
@@ -99,6 +109,9 @@ func _ready() -> void:
 	pads = Touch.new()
 	pads.size_i = cfg.get_value("game", "size", 1)
 	pads.flip = cfg.get_value("game", "flip", false)
+	pads.alpha = cfg.get_value("game", "alpha", 1.0)
+	pads.dash_on = cfg.get_value("game", "dash", true)
+	pads.custom = cfg.get_value("game", "custom", {})
 	ui.add_child(pads)
 	_menu()
 
@@ -129,8 +142,8 @@ func _screen(title: String, buttons: Array) -> void:
 	head.position.y = 30
 	head.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	var box := GridContainer.new()
-	box.columns = 2 if buttons.size() > 4 else 1
-	box.position = Vector2(132 if box.columns == 2 else 390, 210)
+	box.columns = 3 if buttons.size() > 8 else (2 if buttons.size() > 4 else 1)
+	box.position = Vector2([390, 132, 54][box.columns - 1], 190)
 	box.add_theme_constant_override("h_separation", 16)
 	box.add_theme_constant_override("v_separation", 16)
 	panel.add_child(box)
@@ -142,8 +155,8 @@ func _screen(title: String, buttons: Array) -> void:
 	for pair in buttons:
 		var b := Button.new()
 		b.text = pair[0]
-		b.custom_minimum_size = Vector2(500, 96)
-		b.add_theme_font_size_override("font_size", 34)
+		b.custom_minimum_size = Vector2(380 if box.columns == 3 else 500, 80 if box.columns == 3 else 96)
+		b.add_theme_font_size_override("font_size", 30)
 		if pair[1] is Callable:
 			b.pressed.connect(pair[1])
 		else:
@@ -164,22 +177,97 @@ func _menu() -> void:
 	hud.text = ""
 	au.track(0)
 	var done := daily_done == Time.get_date_string_from_system()
-	_screen("6-20\nBest: %d" % high, [["PLAY", _select], ["DAILY: DONE" if done else "DAILY CHALLENGE", _daily], ["HEROES", _heroes], ["SETTINGS", _settings.bind(false)]])
+	_screen("6-20\nBest: %d" % high, [["PLAY", _select], ["DAILY: DONE" if done else "DAILY CHALLENGE", _daily], ["HEROES", _heroes], ["MODE: " + MODES[mode], _option.bind("mode", false)], ["SETTINGS", _settings.bind(false)]])
 
 func _settings(in_game: bool) -> void:
-	_screen("SETTINGS", [["BUTTONS: " + ["SMALL", "MEDIUM", "LARGE"][pads.size_i], _option.bind("size", in_game)], ["JUMP ON " + ("LEFT" if pads.flip else "RIGHT"), _option.bind("flip", in_game)], ["SOUND: " + ("OFF" if muted else "ON"), _option.bind("sound", in_game)], ["BACK", _paused_screen if in_game else _menu]])
+	var o := func(text: String, kind: String): return [text, _option.bind(kind, in_game)]
+	_screen("SETTINGS", [o.call("SIZE: " + ["SMALL", "MEDIUM", "LARGE"][pads.size_i], "size"), o.call("VISIBILITY: %d%%" % roundi(pads.alpha * 100.0), "alpha"), o.call("DASH BUTTON: " + ("ON" if pads.dash_on else "OFF"), "dash"), ["MOVE BUTTONS", _edit.bind(in_game)], o.call("JUMP ON " + ("LEFT" if pads.flip else "RIGHT"), "flip"), o.call("THEME: " + THEMES[theme], "theme"), o.call("SOUND: " + ("OFF" if muted else "ON"), "sound"), ["BACK", _paused_screen if in_game else _menu]])
 
 func _option(kind: String, in_game: bool) -> void:
 	if kind == "size":
 		pads.size_i = (pads.size_i + 1) % 3
+	elif kind == "alpha":
+		pads.alpha = 1.0 if pads.alpha < 0.3 else pads.alpha - 0.25
+	elif kind == "dash":
+		pads.dash_on = not pads.dash_on
 	elif kind == "flip":
 		pads.flip = not pads.flip
+		pads.custom = {}
+	elif kind == "theme":
+		theme = (theme + 1) % THEMES.size()
+		bg.level = _look()
+	elif kind == "mode":
+		mode = (mode + 1) % 3
 	else:
 		muted = not muted
 		AudioServer.set_bus_mute(0, muted)
 	pads.queue_redraw()
 	_save()
+	if kind == "mode":
+		_menu()
+	else:
+		_settings(in_game)
+
+func _edit(in_game: bool) -> void:
+	_close()
+	pads.editing = true
+	pads.visible = true
+	pads.queue_redraw()
+	panel = HBoxContainer.new()
+	panel.position = Vector2(340, 40)
+	ui.add_child(panel)
+	_label("Drag buttons  ", 32, panel)
+	for pair in [["RESET", _reset_layout], ["DONE", _done_layout.bind(in_game)]]:
+		var b := Button.new()
+		b.text = pair[0]
+		b.custom_minimum_size = Vector2(180, 80)
+		b.pressed.connect(pair[1])
+		panel.add_child(b)
+
+func _reset_layout() -> void:
+	pads.custom = {}
+	pads.queue_redraw()
+
+func _done_layout(in_game: bool) -> void:
+	pads.editing = false
+	_save()
 	_settings(in_game)
+
+func _look() -> int:
+	return level % 8 if theme == 0 else theme - 1
+
+func _make(i: int) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 500 + i
+	var n := 8 + i
+	var a := {"len": n * 12 + 30, "gaps": [], "plats": [], "foes": []}
+	var b := {"fly": [], "hop": [], "spike": [], "spring": [], "check": [], "power": [], "move": []}
+	for k in n:
+		var x := 12 + k * 12
+		match rng.randi_range(0, 4):
+			0:
+				a.gaps.append([x + 4, rng.randi_range(2, 3)])
+				a.foes.append(x + 10)
+			1:
+				a.plats.append_array([[x + 3, 7, 3], [x + 7, 5, 3]])
+				a.foes.append(x + 9)
+			2:
+				b.spike.append(x + 5)
+				b.fly.append(x + 8)
+			3:
+				a.gaps.append([x + 3, 4])
+				b.move.append(x + 4)
+				b.hop.append(x + 10)
+			4:
+				b.spring.append(x + 4)
+				a.plats.append([x + 7, 5, 3])
+				a.foes.append(x + 10)
+		if k % 4 == 2:
+			b.check.append(x + 1)
+		if k % 4 == 0:
+			b.power.append([x + 1, ["shield", "jump", "magnet"][rng.randi_range(0, 2)]])
+	LEVELS.append(a)
+	EXTRA.append(b)
 
 func _heroes() -> void:
 	var have := 0
@@ -188,7 +276,7 @@ func _heroes() -> void:
 	var list := []
 	for i in Hero.SKINS.size():
 		var k: Array = Hero.SKINS[i]
-		var text: String = k[0] + ("  (selected)" if Hero.skin == i else "")
+		var text: String = "%s - %s%s" % [k[0], k[3], "  *" if Hero.skin == i else ""]
 		if have < k[2]:
 			text = "%s  needs %d stars" % [k[0], k[2]]
 		list.append([text, _pick_hero.bind(i) if have >= k[2] else null])
@@ -217,7 +305,7 @@ func _daily() -> void:
 func _start(i: int) -> void:
 	daily = false
 	level = i
-	lives = 3
+	lives = [5, 3, 2][mode]
 	score = 0
 	start_score = 0
 	check_x = 0.0
@@ -322,10 +410,21 @@ func _load_level() -> void:
 		cs.shape = rs
 		boss.add_child(cs)
 		world.add_child(boss)
+	for e in foes:
+		e.speed = 90.0 * [0.75, 1.0, 1.45][mode]
+	if boss:
+		boss.full = [2, 3, 5][mode]
+		boss.hp = boss.full
 	total = coins.size()
 	got = 0
 	au.track(level % 3)
 	player = _body(Player, Vector2(40, 56), Hero, 2, Vector2(128, 540))
+	combo = 0
+	player.speed = 430.0 if Hero.skin == 1 else 380.0
+	player.jump = 920.0 if Hero.skin == 2 else 820.0
+	player.magnet = Hero.skin == 3
+	player.double = Hero.skin == 4
+	player.shield = mode == 0
 	player.jumped.connect(au.play.bind("jump"))
 	if check_x > 0.0:
 		player.position.x = check_x
@@ -338,7 +437,7 @@ func _load_level() -> void:
 	cam.make_current()
 	fx = Fx.new()
 	world.add_child(fx)
-	bg.level = level
+	bg.level = _look()
 	air = false
 	_banner("LEVEL %d" % (level + 1))
 	pads.visible = true
@@ -369,10 +468,10 @@ func _ground() -> ImageTexture:
 	img.fill(Color("8d5a2b"))
 	for i in 90:
 		img.fill_rect(Rect2i((i * 37) % 122, (i * 23 + i / 5) % 58, 6, 6), Color("a86f38") if i % 2 == 0 else Color("6e4420"))
-	img.fill_rect(Rect2i(0, 0, 64, 15), Color("3f9e45"))
-	img.fill_rect(Rect2i(0, 0, 64, 6), Color("8ee06b"))
+	img.fill_rect(Rect2i(0, 0, 64, 15), Color(GRASS[_look()]))
+	img.fill_rect(Rect2i(0, 0, 64, 6), Color(GRASS[_look()]).lightened(0.4))
 	for x in range(0, 64, 8):
-		img.fill_rect(Rect2i(x, 15, 4, 3 + (x * 3) % 9), Color("3f9e45"))
+		img.fill_rect(Rect2i(x, 15, 4, 3 + (x * 3) % 9), Color(GRASS[_look()]))
 	return ImageTexture.create_from_image(img)
 
 func _coin(x: int, y: int) -> void:
@@ -409,7 +508,7 @@ func _item(kind: String, pos: Vector2) -> void:
 	items.append(i)
 
 func _hud() -> void:
-	hud.text = "Level %d   Lives %d   Score %d   Coins %d/%d" % [level + 1, lives, score, got, total]
+	hud.text = MODES[mode] + "   Level %d   Lives %d   Score %d   Coins %d/%d" % [level + 1, lives, score, got, total]
 
 func _save() -> void:
 	high = maxi(high, score)
@@ -417,6 +516,8 @@ func _save() -> void:
 	cfg.set_value("game", "high", high)
 	cfg.set_value("game", "stars", stars)
 	cfg.set_value("game", "muted", muted)
+	for pair in [["mode", mode], ["theme", theme], ["alpha", pads.alpha], ["dash", pads.dash_on], ["custom", pads.custom]]:
+		cfg.set_value("game", pair[0], pair[1])
 	cfg.set_value("game", "size", pads.size_i)
 	cfg.set_value("game", "flip", pads.flip)
 	cfg.set_value("game", "skin", Hero.skin)
@@ -474,7 +575,7 @@ func _win() -> void:
 	if got * 10 >= total * 7:
 		rating = 3 if not died else 2
 	au.play("win")
-	score += 100
+	score += 100 * (mode + 1)
 	if daily:
 		daily_done = Time.get_date_string_from_system()
 		score += 500
@@ -493,7 +594,7 @@ func _paused_screen() -> void:
 	_screen("PAUSED", [["RESUME", _resume], ["SETTINGS", _settings.bind(true)], ["MENU", _menu]])
 
 func _notification(what: int) -> void:
-	if not au:
+	if not au or (pads and pads.editing):
 		return
 	if what == NOTIFICATION_APPLICATION_PAUSED:
 		_save()
@@ -521,6 +622,8 @@ func _physics_process(d: float) -> void:
 	if air and player.is_on_floor():
 		fx.burst(feet, Color("e8d8b0"), 10, 120.0, 5.0, 100.0)
 	air = not player.is_on_floor()
+	if not air:
+		combo = 0
 	trail -= d
 	if trail <= 0.0 and player.dash > 0.0:
 		trail = 0.02
@@ -579,9 +682,10 @@ func _physics_process(d: float) -> void:
 				tw.tween_callback(art.queue_free)
 				e.queue_free()
 				fx.burst(e.position, Color("d35bff"), 18, 300.0)
-				_popup("+50", e.position)
+				combo += 1
+				_popup("+%d  x%d" % [50 * combo, combo], e.position)
 				player.velocity.y = -550.0
-				score += 50
+				score += 50 * combo
 				shake = 9.0
 				au.play("stomp")
 				_hud()

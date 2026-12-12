@@ -4,6 +4,11 @@ const ACTIONS := ["left", "right", "jump", "dash", "pause"]
 var size_i := 1
 var flip := false
 var fingers := {}
+var alpha := 1.0
+var dash_on := true
+var editing := false
+var custom := {}
+var grab := ""
 
 func _ready() -> void:
 	visibility_changed.connect(func():
@@ -19,19 +24,41 @@ func _spots() -> Dictionary:
 	if flip:
 		p = {"left": Vector2(1280.0 - b, y), "right": Vector2(1280.0 - a, y), "jump": Vector2(a, y), "dash": Vector2(b, y + r * 0.25)}
 	p["pause"] = Vector2(1220, 60)
+	for k in custom:
+		p[k] = custom[k]
 	p["r"] = r
 	return p
 
 func _pick(at: Vector2) -> String:
 	var s := _spots()
+	if at.distance_to(s.pause) < 85.0:
+		return "pause"
 	if at.y < 140.0:
-		return "pause" if at.x > 1140.0 else ""
-	if (at.x < 640.0) != flip:
-		return "left" if at.x < (s.left.x + s.right.x) / 2.0 else "right"
-	return "dash" if at.distance_to(s.dash) < s.r * 0.85 else "jump"
+		return ""
+	if dash_on and at.distance_to(s.dash) < s.r * 0.85:
+		return "dash"
+	var best := "jump"
+	for a in ["left", "right"]:
+		if at.distance_to(s[a]) < at.distance_to(s[best]):
+			best = a
+	return best
+
+func _edit(e: InputEvent) -> void:
+	if e is InputEventScreenTouch:
+		grab = ""
+		var s := _spots()
+		for a in ["left", "right", "jump", "dash"]:
+			if e.pressed and e.position.distance_to(s[a]) < s.r:
+				grab = a
+	elif e is InputEventScreenDrag and grab != "":
+		custom[grab] = e.position.clamp(Vector2(60, 180), Vector2(1220, 660))
+		queue_redraw()
 
 func _input(e: InputEvent) -> void:
 	if not is_visible_in_tree():
+		return
+	if editing:
+		_edit(e)
 		return
 	if e is InputEventScreenTouch:
 		if e.pressed:
@@ -58,8 +85,11 @@ func _chevron(c: Vector2, dir: Vector2, k: float) -> void:
 	draw_polyline(PackedVector2Array([c - dir * k * 0.5 + side * k, c + dir * k * 0.5, c - dir * k * 0.5 - side * k]), Color.WHITE, 12.0)
 
 func _draw() -> void:
+	modulate.a = 1.0 if editing else alpha
 	var s := _spots()
 	for a in ACTIONS:
+		if a == "dash" and not dash_on:
+			continue
 		var c: Vector2 = s[a]
 		var r: float = 44.0 if a == "pause" else s.r * (0.72 if a == "dash" else 1.0)
 		draw_circle(c, r, Color(1, 1, 1, 0.45) if a in fingers.values() else Color(0, 0, 0, 0.28))

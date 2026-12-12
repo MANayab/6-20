@@ -1,7 +1,7 @@
 extends Node2D
 
-const SKY := [[Color("3b9dff"), Color("cdefff")], [Color("ff6f61"), Color("ffd27f")], [Color("10173d"), Color("52459c")], [Color("7fb8e8"), Color("f4fbff")], [Color("f5a623"), Color("ffe9a8")], [Color("2a0a12"), Color("b3361f")]]
-const HILLS := [[Color("8fd08a"), Color("5cb569")], [Color("c9736b"), Color("9c4f62")], [Color("322c6e"), Color("211d4d")], [Color("dcecf7"), Color("a9c9e3")], [Color("e0a458"), Color("bd7b36")], [Color("5a1a1a"), Color("33090d")]]
+const SKY := [[Color("3b9dff"), Color("cdefff")], [Color("ff6f61"), Color("ffd27f")], [Color("10173d"), Color("52459c")], [Color("7fb8e8"), Color("f4fbff")], [Color("f5a623"), Color("ffe9a8")], [Color("2a0a12"), Color("b3361f")], [Color("ff9ad5"), Color("fff0c9")], [Color("04506e"), Color("39c0c8")]]
+const HILLS := [[Color("8fd08a"), Color("5cb569")], [Color("c9736b"), Color("9c4f62")], [Color("322c6e"), Color("211d4d")], [Color("dcecf7"), Color("a9c9e3")], [Color("e0a458"), Color("bd7b36")], [Color("5a1a1a"), Color("33090d")], [Color("f7b5df"), Color("c58be8")], [Color("12808a"), Color("0a4f63")]]
 var level := 0
 var t := 0.0
 

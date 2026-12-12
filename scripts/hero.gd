@@ -1,6 +1,6 @@
 extends Node2D
 
-const SKINS := [["PIP", Color("22c9a8"), 0], ["BLAZE", Color("ff7a2f"), 6], ["SHADE", Color("8a6cf0"), 12]]
+const SKINS := [["PIP", Color("22c9a8"), 0, "all-rounder"], ["BLAZE", Color("ff7a2f"), 4, "fast"], ["MOCHI", Color("ff7eb6"), 9, "high jump"], ["BOLT", Color("8fa6bf"), 15, "magnet"], ["SHADE", Color("8a6cf0"), 21, "double jump"]]
 static var skin := 0
 var t := 0.0
 var clock := 0.0
@@ -59,7 +59,7 @@ func _draw() -> void:
 	draw_circle(up + Vector2(4, 8), 8.0, Color("c8fff0"))
 	_ball(up + Vector2(2, -13), 17.0, SKINS[skin][1])
 	var sway := sin(t) * 3.0 - run * 6.0
-	draw_colored_polygon(PackedVector2Array([up + Vector2(0, -30), up + Vector2(-13 + sway, -42), up + Vector2(3 + sway, -41)]), Color("9be83f"))
+	_top(up, sway)
 	for x in [6.0, 15.0]:
 		if fmod(clock, 3.0) < 0.12:
 			draw_line(up + Vector2(x - 4, -15), up + Vector2(x + 4, -15), Color.BLACK, 2.0)
@@ -70,3 +70,23 @@ func _draw() -> void:
 	var hand := Vector2(-16, -8) if air else Vector2(-sin(t) * 13.0 * run - 2, 15)
 	draw_line(up + Vector2(0, 2), up + hand, Color("12705c"), 6.0)
 	draw_circle(up + hand, 4.5, Color("c8fff0"))
+
+func _tri(a: Vector2, b: Vector2, c: Vector2, col: Color) -> void:
+	draw_colored_polygon(PackedVector2Array([a, b, c]), col)
+
+func _top(up: Vector2, sway: float) -> void:
+	var col: Color = SKINS[skin][1]
+	if skin == 0:
+		_tri(up + Vector2(0, -30), up + Vector2(-13 + sway, -42), up + Vector2(3 + sway, -41), Color("9be83f"))
+	elif skin == 1:
+		for k in 3:
+			_tri(up + Vector2(-10 + k * 9, -27), up + Vector2(-20 + k * 10 + sway, -48), up + Vector2(1 + k * 9, -29), Color("ffd23f"))
+	elif skin == 2:
+		for x in [-9.0, 13.0]:
+			_tri(up + Vector2(x - 8, -25), up + Vector2(x, -45), up + Vector2(x + 8, -26), col)
+	elif skin == 3:
+		draw_line(up + Vector2(2, -30), up + Vector2(2 + sway, -45), Color("333b47"), 4.0)
+		draw_circle(up + Vector2(2 + sway, -46), 6.0, Color("ff3b3b"))
+	else:
+		for x in [-10.0, 14.0]:
+			_tri(up + Vector2(x - 5, -26), up + Vector2(x * 1.7, -46), up + Vector2(x + 5, -27), Color("2b1b55"))

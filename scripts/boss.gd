@@ -1,6 +1,7 @@
 extends CharacterBody2D
 
 var hp := 3
+var full := 3
 var dir := -1.0
 var home := 0.0
 var t := 0.0
@@ -12,7 +13,7 @@ func _physics_process(d: float) -> void:
 	velocity.y += 2200.0 * d
 	if is_on_floor() and fmod(t, 2.4) < d:
 		velocity.y = -800.0
-	velocity.x = dir * (110.0 + (3 - hp) * 70.0)
+	velocity.x = dir * (110.0 + (full - hp) * 60.0)
 	move_and_slide()
 	if position.x < home - 420.0:
 		dir = 1.0
