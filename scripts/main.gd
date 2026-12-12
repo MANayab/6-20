@@ -2,6 +2,12 @@ extends Node2D
 
 const Player := preload("res://scripts/player.gd")
 const Enemy := preload("res://scripts/enemy.gd")
+const Hero := preload("res://scripts/hero.gd")
+const Foe := preload("res://scripts/foe.gd")
+const Coin := preload("res://scripts/coin.gd")
+const Flag := preload("res://scripts/flag.gd")
+const Fx := preload("res://scripts/fx.gd")
+const Bg := preload("res://scripts/bg.gd")
 const T := 64
 const SAVE := "user://save.cfg"
 # len: width in tiles; gaps: [x, width]; plats: [x, row, width]; foes: x
@@ -12,6 +18,12 @@ const LEVELS := [
 ]
 
 var world: Node2D
+var bg: Node2D
+var fx: Node2D
+var cam: Camera2D
+var shake := 0.0
+var air := false
+var trail := 0.0
 var player: CharacterBody2D
 var ui: CanvasLayer
 var pads: Node2D
@@ -40,6 +52,11 @@ func _ready() -> void:
 		high = cfg.get_value("game", "high", 0)
 	sfx = AudioStreamPlayer.new()
 	add_child(sfx)
+	var back := CanvasLayer.new()
+	back.layer = -10
+	add_child(back)
+	bg = Bg.new()
+	back.add_child(bg)
 	ui = CanvasLayer.new()
 	ui.process_mode = Node.PROCESS_MODE_ALWAYS
 	add_child(ui)
@@ -71,8 +88,13 @@ func _tex(w: int, h: int, c: Color, top: Color) -> ImageTexture:
 
 func _pad(action: String, text: String, pos: Vector2) -> void:
 	var b := TouchScreenButton.new()
-	var c := Color(0, 0, 0, 0.35)
-	b.texture_normal = _tex(140, 140, c, c)
+	var img := Image.create(140, 140, false, Image.FORMAT_RGBA8)
+	for x in 140:
+		for y in 140:
+			var r := Vector2(x - 70, y - 70).length()
+			if r < 68.0:
+				img.set_pixel(x, y, Color(1, 1, 1, 0.8) if r > 62.0 else Color(0, 0, 0, 0.3))
+	b.texture_normal = ImageTexture.create_from_image(img)
 	b.action = action
 	b.position = pos
 	pads.add_child(b)
@@ -85,9 +107,13 @@ func _screen(title: String, buttons: Array) -> void:
 	_close()
 	pads.visible = false
 	panel = ColorRect.new()
-	panel.color = Color(0.05, 0.05, 0.15, 0.8)
+	panel.color = Color(0.05, 0.05, 0.15, 0.45)
 	panel.size = Vector2(1280, 720)
 	ui.add_child(panel)
+	var mascot := Hero.new()
+	mascot.size = 4.0
+	mascot.position = Vector2(200, 420)
+	panel.add_child(mascot)
 	var box := VBoxContainer.new()
 	box.position = Vector2(390, 180)
 	box.size = Vector2(500, 400)
@@ -139,7 +165,7 @@ func _poly(parent: Node, pts: Array, c: Color, pos := Vector2.ZERO) -> Polygon2D
 func _box(parent: Node, r: Rect2, c: Color) -> void:
 	_poly(parent, [r.position, Vector2(r.end.x, r.position.y), r.end, Vector2(r.position.x, r.end.y)], c)
 
-func _body(script: Script, size: Vector2, c: Color, layer: int, pos: Vector2) -> CharacterBody2D:
+func _body(script: Script, size: Vector2, art: Script, layer: int, pos: Vector2) -> CharacterBody2D:
 	var b: CharacterBody2D = script.new()
 	b.position = pos
 	b.collision_layer = layer
@@ -149,10 +175,7 @@ func _body(script: Script, size: Vector2, c: Color, layer: int, pos: Vector2) ->
 	r.size = size
 	s.shape = r
 	b.add_child(s)
-	_box(b, Rect2(-size / 2, size), c)
-	for x in [-10, 6]:
-		_box(b, Rect2(x, -size.y / 2 + 8, 8, 10), Color.WHITE)
-		_box(b, Rect2(x + 3, -size.y / 2 + 12, 4, 6), Color.BLACK)
+	b.add_child(art.new())
 	world.add_child(b)
 	return b
 
@@ -175,25 +198,31 @@ func _load_level() -> void:
 				_coin(x, 6)
 		if not gap:
 			map.set_cell(Vector2i(x, 9), 0, Vector2i.ZERO)
-			map.set_cell(Vector2i(x, 10), 0, Vector2i.ZERO)
+			map.set_cell(Vector2i(x, 10), 0, Vector2i(1, 0))
 	for p in data.plats:
 		for i in p[2]:
 			map.set_cell(Vector2i(p[0] + i, p[1]), 0, Vector2i.ZERO)
 			_coin(p[0] + i, p[1] - 1)
 	for x in data.foes:
-		foes.append(_body(Enemy, Vector2(48, 40), Color("8e44ad"), 4, Vector2(x * T, 550)))
+		foes.append(_body(Enemy, Vector2(48, 40), Foe, 4, Vector2(x * T, 550)))
 	goal_x = (data.len - 3) * T
-	_box(world, Rect2(goal_x, 320, 8, 256), Color.WHITE)
-	_poly(world, [Vector2(8, 0), Vector2(90, 30), Vector2(8, 60)], Color("e74c3c"), Vector2(goal_x, 320))
-	player = _body(Player, Vector2(40, 56), Color("16a085"), 2, Vector2(128, 540))
+	var flag := Flag.new()
+	flag.position = Vector2(goal_x, 320)
+	world.add_child(flag)
+	player = _body(Player, Vector2(40, 56), Hero, 2, Vector2(128, 540))
 	player.jumped.connect(_beep.bind(440.0))
-	var cam := Camera2D.new()
+	cam = Camera2D.new()
 	cam.limit_left = 0
 	cam.limit_top = 0
 	cam.limit_bottom = 720
 	cam.limit_right = data.len * T
 	player.add_child(cam)
 	cam.make_current()
+	fx = Fx.new()
+	world.add_child(fx)
+	bg.level = level
+	air = false
+	_banner("LEVEL %d" % (level + 1))
 	pads.visible = true
 	playing = true
 	_hud()
@@ -203,21 +232,56 @@ func _tilemap() -> TileMapLayer:
 	ts.tile_size = Vector2i(T, T)
 	ts.add_physics_layer()
 	var src := TileSetAtlasSource.new()
-	src.texture = _tex(T, T, Color("8d5a2b"), Color("4caf50"))
+	src.texture = _ground()
 	src.texture_region_size = Vector2i(T, T)
 	src.create_tile(Vector2i.ZERO)
 	ts.add_source(src, 0)
-	var td := src.get_tile_data(Vector2i.ZERO, 0)
-	td.add_collision_polygon(0)
-	td.set_collision_polygon_points(0, 0, PackedVector2Array([Vector2(-32, -32), Vector2(32, -32), Vector2(32, 32), Vector2(-32, 32)]))
+	src.create_tile(Vector2i(1, 0))
+	for i in 2:
+		var td := src.get_tile_data(Vector2i(i, 0), 0)
+		td.add_collision_polygon(0)
+		td.set_collision_polygon_points(0, 0, PackedVector2Array([Vector2(-32, -32), Vector2(32, -32), Vector2(32, 32), Vector2(-32, 32)]))
 	var map := TileMapLayer.new()
 	map.tile_set = ts
 	world.add_child(map)
 	return map
 
+func _ground() -> ImageTexture:
+	var img := Image.create(128, 64, false, Image.FORMAT_RGBA8)
+	img.fill(Color("8d5a2b"))
+	for i in 90:
+		img.fill_rect(Rect2i((i * 37) % 122, (i * 23 + i / 5) % 58, 6, 6), Color("a86f38") if i % 2 == 0 else Color("6e4420"))
+	img.fill_rect(Rect2i(0, 0, 64, 15), Color("3f9e45"))
+	img.fill_rect(Rect2i(0, 0, 64, 6), Color("8ee06b"))
+	for x in range(0, 64, 8):
+		img.fill_rect(Rect2i(x, 15, 4, 3 + (x * 3) % 9), Color("3f9e45"))
+	return ImageTexture.create_from_image(img)
+
 func _coin(x: int, y: int) -> void:
-	var pts := [Vector2(0, -16), Vector2(12, 0), Vector2(0, 16), Vector2(-12, 0)]
-	coins.append(_poly(world, pts, Color("f1c40f"), Vector2(x * T + 32, y * T + 32)))
+	var c := Coin.new()
+	c.position = Vector2(x * T + 32, y * T + 32)
+	c.t = x * 0.5
+	world.add_child(c)
+	coins.append(c)
+
+func _banner(text: String) -> void:
+	var l := _label(text, 80, ui)
+	l.size = Vector2(1280, 100)
+	l.position = Vector2(0, -100)
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var tw := l.create_tween()
+	tw.tween_property(l, "position:y", 220.0, 0.4).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	tw.tween_interval(0.7)
+	tw.tween_property(l, "modulate:a", 0.0, 0.3)
+	tw.tween_callback(l.queue_free)
+
+func _popup(text: String, pos: Vector2) -> void:
+	var l := _label(text, 30, world)
+	l.position = pos + Vector2(-20, -50)
+	var tw := l.create_tween()
+	tw.tween_property(l, "position:y", l.position.y - 60.0, 0.6)
+	tw.parallel().tween_property(l, "modulate:a", 0.0, 0.6)
+	tw.tween_callback(l.queue_free)
 
 func _beep(freq: float) -> void:
 	var s := AudioStreamWAV.new()
@@ -246,8 +310,20 @@ func _end(title: String) -> void:
 	_screen("%s\nScore: %d" % [title, score], [["PLAY AGAIN", _new_game], ["MENU", _menu]])
 
 func _die() -> void:
+	playing = false
 	lives -= 1
+	shake = 16.0
 	_beep(110.0)
+	fx.burst(player.position, Color("ff5a3c"), 24, 350.0, 7.0)
+	_hud()
+	player.set_physics_process(false)
+	var tw := player.create_tween()
+	tw.tween_property(player, "position:y", player.position.y - 150.0, 0.35).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_QUAD)
+	tw.parallel().tween_property(player, "rotation", TAU, 0.8)
+	tw.tween_property(player, "position:y", 900.0, 0.45).set_ease(Tween.EASE_IN).set_trans(Tween.TRANS_QUAD)
+	tw.tween_callback(_after_die)
+
+func _after_die() -> void:
 	if lives <= 0:
 		_end("GAME OVER")
 	else:
@@ -258,7 +334,10 @@ func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_PAUSED:
 		_save()
 
-func _process(_d: float) -> void:
+func _process(d: float) -> void:
+	if world and is_instance_valid(cam):
+		shake = move_toward(shake, 0.0, d * 50.0)
+		cam.offset = Vector2(randf_range(-shake, shake), randf_range(-shake, shake))
 	if playing and not get_tree().paused and Input.is_action_just_pressed("pause"):
 		get_tree().paused = true
 		_screen("PAUSED", [["RESUME", _resume], ["MENU", _menu]])
@@ -267,8 +346,21 @@ func _physics_process(_d: float) -> void:
 	if not playing:
 		return
 	var pos := player.position
+	var feet := pos + Vector2(0, 28)
+	if air and player.is_on_floor():
+		fx.burst(feet, Color("e8d8b0"), 10, 120.0, 5.0, 100.0)
+	air = not player.is_on_floor()
+	trail -= _d
+	if trail <= 0.0 and player.dash > 0.0:
+		trail = 0.02
+		fx.burst(pos, Color(0.2, 1.0, 0.85, 0.5), 2, 30.0, 14.0, 0.0)
+	elif trail <= 0.0 and not air and absf(player.velocity.x) > 300.0:
+		trail = 0.12
+		fx.burst(feet, Color("e8d8b0"), 2, 60.0, 4.0, 0.0)
 	for c in coins.duplicate():
 		if pos.distance_to(c.position) < 40.0:
+			fx.burst(c.position, Color("ffe866"), 10)
+			_popup("+10", c.position)
 			coins.erase(c)
 			c.queue_free()
 			score += 10
@@ -278,7 +370,18 @@ func _physics_process(_d: float) -> void:
 		if absf(pos.x - e.position.x) < 42.0 and absf(pos.y - e.position.y) < 48.0:
 			if player.velocity.y > 0.0 and pos.y < e.position.y - 16.0:
 				foes.erase(e)
+				var art: Node2D = e.get_child(1)
+				art.dead = true
+				art.reparent(world)
+				var tw := art.create_tween()
+				tw.tween_property(art, "scale", Vector2(1.6, 0.2), 0.12)
+				tw.parallel().tween_property(art, "position:y", art.position.y + 16.0, 0.12)
+				tw.tween_property(art, "modulate:a", 0.0, 0.4)
+				tw.tween_callback(art.queue_free)
 				e.queue_free()
+				fx.burst(e.position, Color("d35bff"), 18, 300.0)
+				_popup("+50", e.position)
+				shake = 9.0
 				player.velocity.y = -550.0
 				score += 50
 				_beep(220.0)
