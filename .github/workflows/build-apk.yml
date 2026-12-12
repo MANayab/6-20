@@ -50,8 +50,7 @@ jobs:
           rm Godot_v$GODOT-stable_*
       - name: Keystore and editor settings
         run: |
-          keytool -genkeypair -keystore $RUNNER_TEMP/debug.keystore -storepass android -keypass android \
-            -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          cp debug.keystore $RUNNER_TEMP/debug.keystore
           mkdir -p $HOME/.config/godot
           cat > $HOME/.config/godot/editor_settings-4.3.tres <<EOF
           [gd_resource type="EditorSettings" format=3]
