@@ -7,6 +7,11 @@ var buffer := 0.0
 var dash := 0.0
 var cool := 0.0
 var face := 1.0
+var double := false
+var used := false
+var shield := false
+var magnet := false
+var safe := 0.0
 
 func _physics_process(d: float) -> void:
 	var dir := Input.get_axis("left", "right")
@@ -15,11 +20,16 @@ func _physics_process(d: float) -> void:
 	coyote = 0.1 if is_on_floor() else coyote - d
 	buffer = 0.1 if Input.is_action_just_pressed("jump") else buffer - d
 	cool -= d
+	safe -= d
+	if is_on_floor():
+		used = false
 	dash -= d
 	if Input.is_action_just_pressed("dash") and cool <= 0.0:
 		dash = 0.2
 		cool = 0.8
-	if buffer > 0.0 and coyote > 0.0:
+	if buffer > 0.0 and (coyote > 0.0 or (double and not used)):
+		if coyote <= 0.0:
+			used = true
 		velocity.y = -820.0
 		buffer = 0.0
 		coyote = 0.0

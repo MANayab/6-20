@@ -42,6 +42,9 @@ func _ball(p: Vector2, r: float, c: Color) -> void:
 	draw_circle(p, r, c)
 
 func _draw() -> void:
+	var p = get_parent()
+	if p is CharacterBody2D and p.shield:
+		draw_arc(Vector2.ZERO, 46.0, 0, TAU, 32, Color(0.3, 0.8, 1.0, 0.8), 4.0)
 	var bob := sin(t * 2.0) * 2.0 * run + sin(clock * 3.0) * (1.0 - run)
 	var scarf := PackedVector2Array()
 	for i in 6:

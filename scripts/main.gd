@@ -8,16 +8,34 @@ const Coin := preload("res://scripts/coin.gd")
 const Flag := preload("res://scripts/flag.gd")
 const Fx := preload("res://scripts/fx.gd")
 const Bg := preload("res://scripts/bg.gd")
+const Audio := preload("res://scripts/audio.gd")
+const Boss := preload("res://scripts/boss.gd")
+const Item := preload("res://scripts/item.gd")
+const Mover := preload("res://scripts/mover.gd")
+const EXTRA := [
+	{"fly": [33], "hop": [], "spike": [22], "spring": [41], "check": [31], "power": [[12, "shield"]], "move": []},
+	{"fly": [33], "hop": [53], "spike": [18, 45], "spring": [59], "check": [38], "power": [[21, "jump"]], "move": [49]},
+	{"fly": [28, 67], "hop": [50, 78], "spike": [17, 56, 70], "spring": [29], "check": [45, 86], "power": [[7, "magnet"], [51, "shield"], [84, "jump"]], "move": [41, 73]},
+]
 const T := 64
 const SAVE := "user://save.cfg"
 # len: width in tiles; gaps: [x, width]; plats: [x, row, width]; foes: x
 const LEVELS := [
 	{"len": 60, "gaps": [[18, 2], [36, 2]], "plats": [[10, 7, 4], [25, 7, 3], [30, 5, 3], [46, 7, 4]], "foes": [15, 28, 43, 52]},
 	{"len": 75, "gaps": [[14, 3], [30, 2], [48, 3]], "plats": [[8, 7, 3], [20, 7, 4], [26, 5, 3], [40, 7, 3], [56, 7, 3], [61, 5, 4]], "foes": [11, 23, 36, 43, 58, 66]},
-	{"len": 90, "gaps": [[12, 3], [24, 3], [40, 4], [58, 3], [72, 4]], "plats": [[18, 7, 3], [33, 7, 4], [38, 5, 2], [50, 7, 3], [54, 5, 3], [66, 7, 3], [80, 7, 3]], "foes": [9, 20, 31, 36, 47, 53, 64, 69, 82]},
+	{"len": 105, "gaps": [[12, 3], [24, 3], [40, 4], [58, 3], [72, 4]], "plats": [[18, 7, 3], [33, 7, 4], [38, 5, 2], [50, 7, 3], [54, 5, 3], [66, 7, 3], [80, 7, 3]], "foes": [9, 20, 31, 36, 47, 53, 64, 69, 82]},
 ]
 
 var world: Node2D
+var au: Node
+var boss: CharacterBody2D
+var items: Array = []
+var stars := [0, 0, 0]
+var muted := false
+var check_x := 0.0
+var total := 0
+var got := 0
+var died := false
 var bg: Node2D
 var fx: Node2D
 var cam: Camera2D
@@ -29,7 +47,6 @@ var ui: CanvasLayer
 var pads: Node2D
 var panel: Control
 var hud: Label
-var sfx: AudioStreamPlayer
 var coins: Array = []
 var foes: Array = []
 var level := 0
@@ -50,8 +67,11 @@ func _ready() -> void:
 	var cfg := ConfigFile.new()
 	if cfg.load(SAVE) == OK:
 		high = cfg.get_value("game", "high", 0)
-	sfx = AudioStreamPlayer.new()
-	add_child(sfx)
+		stars = cfg.get_value("game", "stars", stars)
+		muted = cfg.get_value("game", "muted", false)
+	AudioServer.set_bus_mute(0, muted)
+	au = Audio.new()
+	add_child(au)
 	var back := CanvasLayer.new()
 	back.layer = -10
 	add_child(back)
@@ -115,17 +135,20 @@ func _screen(title: String, buttons: Array) -> void:
 	mascot.position = Vector2(200, 420)
 	panel.add_child(mascot)
 	var box := VBoxContainer.new()
-	box.position = Vector2(390, 180)
+	box.position = Vector2(390, 90)
 	box.size = Vector2(500, 400)
-	box.add_theme_constant_override("separation", 24)
+	box.add_theme_constant_override("separation", 16)
 	panel.add_child(box)
 	_label(title, 56, box).horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	for pair in buttons:
 		var b := Button.new()
 		b.text = pair[0]
-		b.custom_minimum_size = Vector2(500, 90)
+		b.custom_minimum_size = Vector2(500, 80)
 		b.add_theme_font_size_override("font_size", 36)
-		b.pressed.connect(pair[1])
+		if pair[1] is Callable:
+			b.pressed.connect(pair[1])
+		else:
+			b.disabled = true
 		box.add_child(b)
 
 func _close() -> void:
@@ -140,13 +163,30 @@ func _menu() -> void:
 		world.queue_free()
 		world = null
 	hud.text = ""
-	_screen("6-20\nBest: %d" % high, [["PLAY", _new_game]])
+	au.track(0)
+	_screen("6-20\nBest: %d" % high, [["PLAY", _select], ["SOUND: %s" % ("OFF" if muted else "ON"), _mute]])
 
-func _new_game() -> void:
-	level = 0
+func _mute() -> void:
+	muted = not muted
+	AudioServer.set_bus_mute(0, muted)
+	_save()
+	_menu()
+
+func _select() -> void:
+	var list := []
+	for i in LEVELS.size():
+		var open: bool = i == 0 or stars[i - 1] > 0
+		list.append(["LEVEL %d   %s" % [i + 1, "* ".repeat(stars[i]) + "- ".repeat(3 - stars[i]) if open else "LOCKED"], _start.bind(i) if open else null])
+	list.append(["BACK", _menu])
+	_screen("SELECT LEVEL", list)
+
+func _start(i: int) -> void:
+	level = i
 	lives = 3
 	score = 0
 	start_score = 0
+	check_x = 0.0
+	died = false
 	_load_level()
 
 func _resume() -> void:
@@ -209,8 +249,51 @@ func _load_level() -> void:
 	var flag := Flag.new()
 	flag.position = Vector2(goal_x, 320)
 	world.add_child(flag)
+	var ex: Dictionary = EXTRA[level]
+	items = []
+	for k in ["spike", "spring", "check"]:
+		for x in ex[k]:
+			_item(k, Vector2(x * T + 32, 9 * T))
+	for q in ex.power:
+		_item(q[1], Vector2(q[0] * T + 32, 8 * T))
+	for x in ex.move:
+		var m := Mover.new()
+		m.base = Vector2(x * T + 32, 7 * T + 16)
+		m.position = m.base
+		var cs := CollisionShape2D.new()
+		var rs := RectangleShape2D.new()
+		rs.size = Vector2(128, 32)
+		cs.shape = rs
+		m.add_child(cs)
+		world.add_child(m)
+	for x in ex.fly:
+		var e = _body(Enemy, Vector2(48, 40), Foe, 4, Vector2(x * T, 430))
+		e.kind = 1
+		e.base = e.position
+		foes.append(e)
+	for x in ex.hop:
+		var e = _body(Enemy, Vector2(48, 40), Foe, 4, Vector2(x * T, 540))
+		e.kind = 2
+		foes.append(e)
+	boss = null
+	if level == 2:
+		boss = Boss.new()
+		boss.home = (data.len - 8) * T
+		boss.position = Vector2(boss.home, 500)
+		boss.collision_layer = 4
+		var cs := CollisionShape2D.new()
+		var rs := RectangleShape2D.new()
+		rs.size = Vector2(100, 112)
+		cs.shape = rs
+		boss.add_child(cs)
+		world.add_child(boss)
+	total = coins.size()
+	got = 0
+	au.track(level)
 	player = _body(Player, Vector2(40, 56), Hero, 2, Vector2(128, 540))
-	player.jumped.connect(_beep.bind(440.0))
+	player.jumped.connect(au.play.bind("jump"))
+	if check_x > 0.0:
+		player.position.x = check_x
 	cam = Camera2D.new()
 	cam.limit_left = 0
 	cam.limit_top = 0
@@ -283,44 +366,60 @@ func _popup(text: String, pos: Vector2) -> void:
 	tw.parallel().tween_property(l, "modulate:a", 0.0, 0.6)
 	tw.tween_callback(l.queue_free)
 
-func _beep(freq: float) -> void:
-	var s := AudioStreamWAV.new()
-	s.mix_rate = 22050
-	var data := PackedByteArray()
-	for i in 1500:
-		data.append((30 if int(i * freq * 2.0 / 22050.0) % 2 == 0 else -30) & 0xFF)
-	s.data = data
-	sfx.stream = s
-	sfx.play()
+func _item(kind: String, pos: Vector2) -> void:
+	var i := Item.new()
+	i.kind = kind
+	i.position = pos
+	world.add_child(i)
+	items.append(i)
 
 func _hud() -> void:
-	hud.text = "Level %d   Lives %d   Score %d   Best %d" % [level + 1, lives, score, high]
+	hud.text = "Level %d   Lives %d   Score %d   Coins %d/%d" % [level + 1, lives, score, got, total]
 
 func _save() -> void:
-	if score > high:
-		high = score
-		var cfg := ConfigFile.new()
-		cfg.set_value("game", "high", high)
-		cfg.save(SAVE)
+	high = maxi(high, score)
+	var cfg := ConfigFile.new()
+	cfg.set_value("game", "high", high)
+	cfg.set_value("game", "stars", stars)
+	cfg.set_value("game", "muted", muted)
+	cfg.save(SAVE)
 
-func _end(title: String) -> void:
+func _end(title: String, next := false) -> void:
 	playing = false
 	world.process_mode = Node.PROCESS_MODE_DISABLED
 	_save()
-	_screen("%s\nScore: %d" % [title, score], [["PLAY AGAIN", _new_game], ["MENU", _menu]])
+	var list := []
+	if next:
+		list.append(["NEXT LEVEL", _start.bind(level + 1)])
+	list.append(["LEVELS", _select])
+	list.append(["MENU", _menu])
+	_screen("%s\nScore: %d" % [title, score], list)
+
+func _hurt() -> void:
+	if player.safe > 0.0:
+		return
+	if player.shield:
+		player.shield = false
+		player.safe = 1.5
+		player.velocity.y = -500.0
+		au.play("hurt")
+		shake = 8.0
+	else:
+		_die()
 
 func _die() -> void:
 	playing = false
+	died = true
 	lives -= 1
 	shake = 16.0
-	_beep(110.0)
+	au.play("hurt")
 	fx.burst(player.position, Color("ff5a3c"), 24, 350.0, 7.0)
 	_hud()
 	player.set_physics_process(false)
 	var tw := player.create_tween()
-	tw.tween_property(player, "position:y", player.position.y - 150.0, 0.35).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_QUAD)
+	tw.tween_property(player, "position:y", player.position.y - 150.0, 0.35)
 	tw.parallel().tween_property(player, "rotation", TAU, 0.8)
-	tw.tween_property(player, "position:y", 900.0, 0.45).set_ease(Tween.EASE_IN).set_trans(Tween.TRANS_QUAD)
+	tw.tween_property(player, "position:y", 900.0, 0.45)
 	tw.tween_callback(_after_die)
 
 func _after_die() -> void:
@@ -330,19 +429,34 @@ func _after_die() -> void:
 		score = start_score
 		_load_level()
 
+func _win() -> void:
+	var rating := 1
+	if got * 10 >= total * 7:
+		rating = 3 if not died else 2
+	stars[level] = maxi(stars[level], rating)
+	score += 100
+	au.play("win")
+	var last := level == LEVELS.size() - 1
+	_end("%s\nStars: %d / 3" % ["YOU WIN!" if last else "LEVEL CLEAR", rating], not last)
+
+func _pause() -> void:
+	if playing and not get_tree().paused:
+		get_tree().paused = true
+		_screen("PAUSED", [["RESUME", _resume], ["MENU", _menu]])
+
 func _notification(what: int) -> void:
-	if what == NOTIFICATION_APPLICATION_PAUSED:
+	if what == NOTIFICATION_APPLICATION_PAUSED and au:
 		_save()
+		_pause()
 
 func _process(d: float) -> void:
 	if world and is_instance_valid(cam):
 		shake = move_toward(shake, 0.0, d * 50.0)
 		cam.offset = Vector2(randf_range(-shake, shake), randf_range(-shake, shake))
-	if playing and not get_tree().paused and Input.is_action_just_pressed("pause"):
-		get_tree().paused = true
-		_screen("PAUSED", [["RESUME", _resume], ["MENU", _menu]])
+	if Input.is_action_just_pressed("pause"):
+		_pause()
 
-func _physics_process(_d: float) -> void:
+func _physics_process(d: float) -> void:
 	if not playing:
 		return
 	var pos := player.position
@@ -350,54 +464,100 @@ func _physics_process(_d: float) -> void:
 	if air and player.is_on_floor():
 		fx.burst(feet, Color("e8d8b0"), 10, 120.0, 5.0, 100.0)
 	air = not player.is_on_floor()
-	trail -= _d
+	trail -= d
 	if trail <= 0.0 and player.dash > 0.0:
 		trail = 0.02
 		fx.burst(pos, Color(0.2, 1.0, 0.85, 0.5), 2, 30.0, 14.0, 0.0)
-	elif trail <= 0.0 and not air and absf(player.velocity.x) > 300.0:
-		trail = 0.12
-		fx.burst(feet, Color("e8d8b0"), 2, 60.0, 4.0, 0.0)
 	for c in coins.duplicate():
+		if player.magnet and pos.distance_to(c.position) < 230.0:
+			c.position = c.position.move_toward(pos, 700.0 * d)
 		if pos.distance_to(c.position) < 40.0:
 			fx.burst(c.position, Color("ffe866"), 10)
 			_popup("+10", c.position)
 			coins.erase(c)
 			c.queue_free()
 			score += 10
-			_beep(990.0)
+			got += 1
+			au.play("coin")
 			_hud()
+	for i in items.duplicate():
+		var dx := absf(pos.x - i.position.x)
+		if i.kind == "spike":
+			if dx < 44.0 and feet.y > i.position.y - 22.0 and feet.y < i.position.y + 20.0:
+				_hurt()
+		elif i.kind == "spring":
+			i.on = dx < 40.0 and absf(feet.y - i.position.y) < 36.0 and player.velocity.y >= 0.0
+			if i.on:
+				player.velocity.y = -1250.0
+				au.play("spring")
+		elif i.kind == "check":
+			if not i.on and pos.x >= i.position.x:
+				i.on = true
+				check_x = i.position.x
+				au.play("check")
+				_popup("CHECKPOINT", i.position + Vector2(-60, -100))
+		elif pos.distance_to(i.position) < 48.0:
+			if i.kind == "shield":
+				player.shield = true
+			elif i.kind == "jump":
+				player.double = true
+			else:
+				player.magnet = true
+			au.play("power")
+			_popup({"shield": "SHIELD", "jump": "DOUBLE JUMP", "magnet": "MAGNET"}[i.kind], i.position)
+			items.erase(i)
+			i.queue_free()
+		if not playing:
+			return
 	for e in foes.duplicate():
 		if absf(pos.x - e.position.x) < 42.0 and absf(pos.y - e.position.y) < 48.0:
-			if player.velocity.y > 0.0 and pos.y < e.position.y - 16.0:
+			if player.velocity.y > 0.0 and pos.y < e.position.y - 12.0:
 				foes.erase(e)
 				var art: Node2D = e.get_child(1)
 				art.dead = true
 				art.reparent(world)
 				var tw := art.create_tween()
 				tw.tween_property(art, "scale", Vector2(1.6, 0.2), 0.12)
-				tw.parallel().tween_property(art, "position:y", art.position.y + 16.0, 0.12)
 				tw.tween_property(art, "modulate:a", 0.0, 0.4)
 				tw.tween_callback(art.queue_free)
 				e.queue_free()
 				fx.burst(e.position, Color("d35bff"), 18, 300.0)
 				_popup("+50", e.position)
-				shake = 9.0
 				player.velocity.y = -550.0
 				score += 50
-				_beep(220.0)
+				shake = 9.0
+				au.play("stomp")
 				_hud()
 			else:
-				_die()
+				_hurt()
+			if not playing:
+				return
+	if boss:
+		if pos.x > boss.home - 700.0:
+			au.track(3)
+		if boss.stun <= 0.0 and absf(pos.x - boss.position.x) < 70.0 and absf(pos.y - boss.position.y) < 86.0:
+			if player.velocity.y > 0.0 and pos.y < boss.position.y - 40.0:
+				boss.hp -= 1
+				boss.stun = 1.2
+				player.velocity.y = -850.0
+				shake = 18.0
+				au.play("boss")
+				fx.burst(boss.position, Color("ffcc33"), 30, 420.0, 8.0)
+				if boss.hp <= 0:
+					_popup("+500", boss.position)
+					score += 500
+					boss.queue_free()
+					boss = null
+					au.track(level)
+				_hud()
+			else:
+				_hurt()
+			if not playing:
 				return
 	if pos.y > 780.0:
 		_die()
 	elif pos.x >= goal_x:
-		score += 100
-		start_score = score
-		_beep(660.0)
-		level += 1
-		if level >= LEVELS.size():
-			_end("YOU WIN!")
+		if boss:
+			player.position.x = goal_x - 1.0
 		else:
-			_save()
-			_load_level()
+			_win()
